@@ -1,11 +1,13 @@
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scan_coding_cn import scan_qoder
+from scan_coding_cn import scan_qoder, scan_qoder_credits
 
 
 class QoderTests(unittest.TestCase):
@@ -43,3 +45,54 @@ class QoderTests(unittest.TestCase):
         self.assertEqual(result[0]["timestamp"], 1735689600)
         self.assertEqual([result[0][k] for k in ("input", "output", "cache_read", "cache_write")],
                          [30, 13, 70, 10])
+
+
+class QoderCreditTests(unittest.TestCase):
+    def _write_transcripts(self, root):
+        project = root / "example"
+        project.mkdir(parents=True)
+        rows = [
+            dict(type="assistant", sessionId="session-a",
+                 message=dict(usage=dict(request_id="one", credits=1.5))),
+            dict(type="assistant", sessionId="session-a",
+                 message=dict(usage=dict(request_id="two", credits=2.0))),
+            dict(type="assistant", sessionId="session-b",
+                 message=dict(usage=dict(request_id="three", credits=4.0))),
+            dict(type="assistant", sessionId="session-b",
+                 message=dict(usage=dict(request_id="zero", credits=0))),
+            dict(type="assistant", sessionId="session-b",
+                 message=dict(usage=dict(request_id="text", credits="invalid"))),
+        ]
+        with (project / "session.jsonl").open("wb") as stream:
+            for row in rows:
+                stream.write(json.dumps(row).encode() + b"\n")
+            stream.write(json.dumps(rows[0]).encode() + b"\n")
+
+    def test_desktop_turns_take_precedence_per_session_and_fill_missing_sessions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root, db_path = Path(temp) / "projects", Path(temp) / "main.sqlite"
+            self._write_transcripts(root)
+            with closing(sqlite3.connect(db_path)) as db:
+                db.execute("CREATE TABLE chat_session_messages(session_id, turn_id, turn_credits)")
+                db.executemany("INSERT INTO chat_session_messages VALUES(?,?,?)", [
+                    ("session-a", "turn-one", 3.0),
+                    ("session-c", "turn-two", 5.0),
+                ])
+                db.commit()
+            usage = scan_qoder_credits(root, db_path)
+        self.assertEqual(usage["credits"], 12.5)
+        self.assertEqual(usage["sessions"], 3)
+        self.assertEqual(usage["kind"], "used")
+
+    def test_missing_or_incompatible_desktop_database_falls_back_to_transcripts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "projects"
+            self._write_transcripts(root)
+            missing = scan_qoder_credits(root, Path(temp) / "missing.sqlite")
+            self.assertEqual((missing["credits"], missing["sessions"]), (7.5, 2))
+            bad = Path(temp) / "main.sqlite"
+            with closing(sqlite3.connect(bad)) as db:
+                db.execute("CREATE TABLE unrelated(value)")
+                db.commit()
+            failed = scan_qoder_credits(root, bad)
+            self.assertEqual((failed["credits"], failed["sessions"]), (7.5, 2))

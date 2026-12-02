@@ -8,11 +8,11 @@ import threading
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import bridge_app
 from bridge_history import read_history
-from desktop_presets import can_sync, source_note
+from desktop_presets import can_import_usage, can_sync, credit_usage, read_usage_csv, source_note
 
 if sys.platform == "win32":
     from bridge_tray import ICON_PATH, WindowsTray
@@ -154,6 +154,7 @@ class BridgeWindow:
         self.last_status = {}
         self.results = {}
         self.history = {}
+        self.credits = {}
         self.history_error = ""
         self.timer = None
         self.auto = tk.BooleanVar(root, config.get("auto_sync", False))
@@ -187,11 +188,13 @@ class BridgeWindow:
         table.grid(row=3, column=0, sticky="nsew")
         table.rowconfigure(0, weight=1)
         table.columnconfigure(0, weight=1)
-        columns = ("application", "requests", "tokens", "status")
+        columns = ("application", "requests", "tokens", "credits", "estimate", "status")
         self.tree = ttk.Treeview(table, columns=columns, show="headings", selectmode="browse", height=7)
-        for key, title, width in zip(columns, ("应用名称", "CC 累计请求", "CC 累计 Token", "同步状态"), (145, 135, 190, 225)):
+        titles = ("应用名称", "CC 累计请求", "CC 累计 Token", "本机积分", "预估 Token", "同步状态")
+        widths = (130, 110, 125, 100, 125, 185)
+        for key, title, width in zip(columns, titles, widths):
             self.tree.heading(key, text=title, anchor="w")
-            self.tree.column(key, width=width, minwidth=85, anchor="w")
+            self.tree.column(key, width=width, minwidth=80, anchor="w")
         self.tree.grid(row=0, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
         scroll.grid(row=0, column=1, sticky="ns")
@@ -225,6 +228,10 @@ class BridgeWindow:
         self.auto_button = ttk.Checkbutton(controls, text="运行时每 10 分钟自动同步", variable=self.auto,
                                            command=self.set_auto)
         self.auto_button.pack(side="right")
+        self.rate_button = ttk.Button(controls, text="积分换算…", command=self.edit_credit_rate)
+        self.rate_button.pack(side="right", padx=(0, 10))
+        self.import_button = ttk.Button(controls, text="导入用量明细…", command=self.import_usage)
+        self.import_button.pack(side="right", padx=(0, 10))
         ttk.Separator(body).grid(row=8, column=0, sticky="ew", pady=(12, 9))
         database = tk.Frame(body, bg=BG)
         database.grid(row=9, column=0, sticky="ew")
@@ -283,20 +290,34 @@ class BridgeWindow:
         children = self.tree.get_children()
         if children:
             self.tree.delete(*children)
+        rate = bridge_app.credit_rate(self.config)
+        self.credits = {}
         for src in self.config["sources"]:
             ready = can_sync(src)
             history = self.history.get(src["id"])
             requests, tokens = "—", "—"
             if history and history.first_day is not None:
                 requests, tokens = f"{history.requests:,}", f"{history.tokens:,}"
-            status = "可同步" if ready else "暂无用量来源"
+            credit, estimate = "—", "—"
+            try:
+                usage = credit_usage(src)
+            except (OSError, ValueError, sqlite3.Error):
+                usage = None
+            self.credits[src["id"]] = usage
+            if usage and usage["credits"] > 0:
+                credit = f"{usage['credits']:,.2f}"
+                if usage.get("kind") == "remaining":
+                    credit += "（余）"
+                estimate = f"{round(usage['credits'] * rate):,}"
+            status = "可同步" if ready else (
+                "仅本机积分" if usage and usage["credits"] > 0 else "暂无用量来源")
             if ready and history:
                 status = "CC 已有记录" if history.first_day is not None else "CC 暂无记录"
             if self.history_error:
                 status = "CC 历史读取失败"
             status = self.last_status.get(src["id"], status)
             self.tree.insert("", "end", iid=src["id"], values=(
-                src["name"], requests, tokens, status))
+                src["name"], requests, tokens, credit, estimate, status))
         children = self.tree.get_children()
         if children:
             self.tree.selection_set(selected_id if selected_id in children else children[0])
@@ -309,11 +330,38 @@ class BridgeWindow:
         for button in (self.edit_btn, self.remove):
             button.state(["!disabled"] if src and not self.running else ["disabled"])
         self.sync.state(["!disabled"] if src and can_sync(src) and not self.running else ["disabled"])
+        self.import_button.state(
+            ["!disabled"] if src and can_import_usage(src) and not self.running else ["disabled"])
         available = any(can_sync(s) for s in self.config["sources"])
         self.sync_all.state(["!disabled"] if available and not self.running else ["disabled"])
-        self.detail.configure(text=f"日志目录   {src['root']}" if src else "添加应用后即可选择扫描脚本。")
-        note = source_note(src) if src else ""
         source_id = src["id"] if src else ""
+        detail = f"日志目录   {src['root']}" if src else "添加应用后即可选择扫描脚本。"
+        usage = self.credits.get(source_id)
+        if usage and usage["credits"] > 0:
+            rate = bridge_app.credit_rate(self.config)
+            parts = []
+            if usage.get("sessions"):
+                parts.append(f"{usage['sessions']} 个会话")
+            if usage.get("records"):
+                parts.append(f"{usage['records']} 条记录")
+            if usage.get("models"):
+                parts.append(f"{usage['models']} 个模型")
+            scope = f"（{'，'.join(parts)}）" if parts else ""
+            dates = ""
+            if usage.get("first_day"):
+                dates = f"，{usage['first_day']}"
+                if usage.get("last_day") and usage["last_day"] != usage["first_day"]:
+                    dates += f" 至 {usage['last_day']}"
+            label = "可用 Token" if usage.get("kind") == "remaining" else "Token"
+            note = usage.get("note") or "本机积分"
+            estimate = round(usage["credits"] * rate)
+            detail += (f"\n{note}：{usage['credits']:,.2f}{scope}{dates}。"
+                       f"按 1 积分 ≈ {rate:,} Token 估算，约 {estimate:,} {label}；"
+                       "仅在本工具展示，不写入 CC。")
+            if usage.get("remaining") is not None:
+                detail += f" 本机日志最近记录的余额为 {usage['remaining']:,.2f}（余）。"
+        self.detail.configure(text=detail)
+        note = source_note(src) if src else ""
         history = self.history.get(source_id)
         result, title, message = self.results.get(source_id, ({}, "历史用量", note))
         if history and history.first_day is not None:
@@ -421,6 +469,49 @@ class BridgeWindow:
             self.auto.set(self.config["auto_sync"])
             messagebox.showerror("无法保存自动同步设置", str(exc), parent=self.root)
         self.schedule_auto()
+
+    def edit_credit_rate(self):
+        current = bridge_app.credit_rate(self.config)
+        value = simpledialog.askinteger(
+            "积分换算",
+            "1 个积分约等于多少 Token？\n该系数用于 Qoder CN 和 TRAE CN 的预估列，不写入 CC。",
+            parent=self.root, initialvalue=current, minvalue=1, maxvalue=2**31 - 1)
+        if value is None or value == current:
+            return
+        try:
+            self.persist(credit_rate=value)
+        except Exception as exc:
+            messagebox.showerror("无法保存积分换算", str(exc), parent=self.root)
+            return
+        selection = self.tree.selection()
+        self.fill_tree(selection[0] if selection else None)
+
+    def import_usage(self):
+        src = self.selected()
+        if not src or self.running or not can_import_usage(src):
+            return
+        picked = filedialog.askopenfilename(
+            parent=self.root, title="选择官方用量明细 CSV",
+            initialdir=str(Path.home() / "Downloads"),
+            filetypes=[("CSV 用量明细", "*.csv"), ("所有文件", "*.*")])
+        if not picked:
+            return
+        try:
+            read_usage_csv(src, picked)
+        except Exception as exc:
+            messagebox.showerror("无法导入用量明细", str(exc), parent=self.root)
+            return
+        path = str(Path(picked).resolve())
+        sources = [dict(s, usage_csv=path) if s["id"] == src["id"] else s
+                   for s in self.config["sources"]]
+        try:
+            self.persist(sources=sources)
+        except Exception as exc:
+            messagebox.showerror("无法保存用量明细", str(exc), parent=self.root)
+            return
+        self.results.pop(src["id"], None)
+        self.last_status.pop(src["id"], None)
+        self.fill_tree(src["id"])
 
     def start_sync(self, sources):
         sources = [copy.copy(src) for src in sources if src and can_sync(src)]

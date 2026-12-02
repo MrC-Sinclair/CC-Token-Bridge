@@ -1,8 +1,16 @@
 """Read per-request usage recorded in Qoder CN project transcripts."""
 
 import json
+import math
+import os
+import sqlite3
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+
+
+CREDITS_DB = (Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+              / "com.qodercn.app.stable" / "main.sqlite")
 
 
 def _qoder_event(record):
@@ -84,3 +92,87 @@ def scan_qoder(root: Path):
                         yield event
         except FileNotFoundError:
             continue
+
+
+def _credit_record(record, fallback_session):
+    if not isinstance(record, dict) or record.get("type") != "assistant":
+        return None
+    message = record.get("message")
+    usage = message.get("usage") if isinstance(message, dict) else None
+    if not isinstance(usage, dict):
+        return None
+    request_id, credits = usage.get("request_id"), usage.get("credits")
+    if not isinstance(request_id, str) or not request_id.strip():
+        return None
+    try:
+        value = float(credits)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    session = record.get("sessionId")
+    if not isinstance(session, str) or not session.strip():
+        session = fallback_session
+    return request_id.strip(), session, value
+
+
+def _transcript_credits(root):
+    """Sum per-request credits from project transcripts, deduplicated by request ID."""
+    sessions = {}
+    seen = set()
+    for path in sorted(Path(root).glob("*/*.jsonl")):
+        try:
+            with path.open("rb") as stream:
+                for raw in stream:
+                    if not raw.endswith(b"\n") or b'"credits"' not in raw:
+                        continue
+                    try:
+                        event = _credit_record(json.loads(raw), path.stem)
+                    except (UnicodeError, ValueError):
+                        continue
+                    if event is None or event[0] in seen:
+                        continue
+                    seen.add(event[0])
+                    sessions[event[1]] = sessions.get(event[1], 0.0) + event[2]
+        except FileNotFoundError:
+            continue
+    return sessions
+
+
+def _desktop_credits(db_path):
+    """Sum per-turn credits from Qoder CN's desktop message database."""
+    path = Path(db_path)
+    if not path.is_file():
+        return {}
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True,
+                                     timeout=1)) as db:
+            rows = db.execute(
+                "SELECT session_id, SUM(turn_credits) FROM chat_session_messages "
+                "WHERE turn_credits > 0 GROUP BY session_id").fetchall()
+    except sqlite3.Error:
+        return {}
+    sessions = {}
+    for session, credits in rows:
+        if not isinstance(session, str) or not session.strip():
+            continue
+        try:
+            value = float(credits)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(value) and value > 0:
+            sessions[session] = value
+    return sessions
+
+
+def scan_qoder_credits(root: Path, db_path=None):
+    """Summarize local Qoder CN credits without importing them into CC.
+
+    A session can exist in both the project transcript and the desktop message
+    database. Use the larger total so retries are not counted twice.
+    """
+    sessions = _desktop_credits(db_path or CREDITS_DB)
+    for session, credits in _transcript_credits(root).items():
+        sessions[session] = max(sessions.get(session, 0.0), credits)
+    return dict(credits=round(sum(sessions.values()), 2), sessions=len(sessions),
+                kind="used", note="本机已记录的消耗积分（项目会话 + 桌面消息库）")

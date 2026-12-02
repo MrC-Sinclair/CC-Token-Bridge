@@ -13,6 +13,7 @@ from desktop_presets import DESKTOP_APPS, REMOVED_PRESETS, desktop_sources
 
 
 PRESETS_VERSION = 2
+DEFAULT_CREDIT_RATE = 10_000
 
 
 def local_app_data():
@@ -47,7 +48,14 @@ def default_config():
     source = dict(id="codebuddy-ide", kind="codebuddy", name="CodeBuddy IDE",
                   app_type="codebuddy", root=str(logs), script="")
     return dict(db_path=str(default_db_path()), sources=[source, *desktop_sources()],
-                auto_sync=False, desktop_presets_version=PRESETS_VERSION)
+                auto_sync=False, credit_rate=DEFAULT_CREDIT_RATE,
+                desktop_presets_version=PRESETS_VERSION)
+
+
+def credit_rate(config):
+    """Tokens per credit used by the local estimate column."""
+    value = config.get("credit_rate", DEFAULT_CREDIT_RATE)
+    return value if type(value) is int and 0 < value < 2**31 else DEFAULT_CREDIT_RATE
 
 
 def config_path():
@@ -78,6 +86,9 @@ def _validate(config):
         raise ValueError("配置文件缺少 CC 数据库路径。")
     if type(config.get("auto_sync")) is not bool:
         raise ValueError("自动同步设置无效。")
+    rate = config.get("credit_rate", DEFAULT_CREDIT_RATE)
+    if type(rate) is not int or not 0 < rate < 2**31:
+        raise ValueError("积分换算系数无效。")
     ids = set()
     for source in config["sources"]:
         if not isinstance(source, dict) or source.get("kind") not in ("codebuddy", "desktop", "custom"):
