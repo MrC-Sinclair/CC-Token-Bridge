@@ -41,7 +41,7 @@ class ImportTest(unittest.TestCase):
         self.db.executescript(SCHEMA)
         self.sample = {"id": "msg-1", "timestamp": 1730000000, "input": 10, "output": 20,
                        "cache_read": 30, "cache_write": 1, "model": "example"}
-        self.source = {"kind": "custom", "id": "first", "app_type": "Qoder"}
+        self.source = {"kind": "custom", "id": "first", "app_type": "Example"}
 
     def run_import(self, rows, source=None):
         return import_rows(self.path, source or self.source, rows)
@@ -52,7 +52,7 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(self.db.execute(
             "SELECT app_type, provider_id, model, created_at, input_tokens, output_tokens, cache_read_tokens,"
             " cache_creation_tokens, input_token_semantics FROM proxy_request_logs"
-        ).fetchone(), ("Qoder", "Qoder (Token Bridge)", "example", 1730000000, 10, 20, 30, 1, 2))
+        ).fetchone(), ("Example", "Example (Token Bridge)", "example", 1730000000, 10, 20, 30, 1, 2))
         self.db.execute("DELETE FROM proxy_request_logs")
         self.db.commit()
         self.assertEqual(self.run_import([self.sample], dict(self.source, id="new"))["inserted"], 0)

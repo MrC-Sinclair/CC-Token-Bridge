@@ -474,7 +474,7 @@ class BridgeWindow:
         current = bridge_app.credit_rate(self.config)
         value = simpledialog.askinteger(
             "积分换算",
-            "1 个积分约等于多少 Token？\n该系数用于 Qoder CN 和 TRAE CN 的预估列，不写入 CC。",
+            "1 个积分约等于多少 Token？\n该系数用于 TRAE CN 的预估列，不写入 CC。",
             parent=self.root, initialvalue=current, minvalue=1, maxvalue=2**31 - 1)
         if value is None or value == current:
             return

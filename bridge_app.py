@@ -12,7 +12,7 @@ from codebuddy_archive import scan_codebuddy_archive
 from desktop_presets import DESKTOP_APPS, REMOVED_PRESETS, desktop_sources
 
 
-PRESETS_VERSION = 2
+PRESETS_VERSION = 3
 DEFAULT_CREDIT_RATE = 10_000
 
 

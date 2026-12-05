@@ -27,7 +27,6 @@ python main.py                       # 打开窗口，编辑应用或选择自�
 | `bridge_app.py`、`desktop_presets.py` | 配置、默认目录、可用的扫描器 |
 | `bridge_scan.py` | CodeBuddy IDE 日志和自定义扫描脚本的执行入口 |
 | `codebuddy_archive.py`、`codebuddy_rollup.py` | 读取桌面历史回合，将逐条日志尚未覆盖的用量写入 CC 按日汇总 |
-| `scan_coding_cn.py` | Qoder CN 会话扫描与本机积分汇总 |
 | `scan_trae_cn.py` | TRAE CN 用量 CSV 与剩余积分读取 |
 | `scan_agents_cn.py` | Marvis 用量表解析 |
 | `scan_office_cn.py` | 千问办公完成事件解析 |

@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 from scan_agents_cn import scan_marvis
 from scan_office_cn import scan_qianwen
-from scan_coding_cn import scan_qoder, scan_qoder_credits
 from scan_trae_cn import read_trae_usage_csv, scan_trae_credits
 
 
@@ -17,14 +16,12 @@ DESKTOP_APPS = {
     "marvis": ("Marvis", HOME / ".marvis" / "database", "读取本机 Marvis 用量记录。"),
     "doubao": ("豆包", Path(os.environ.get("LOCALAPPDATA") or HOME / "AppData" / "Local") / "Doubao" / "User Data", "本机日志、任务轨迹和设置中没有可核对的积分或 Token 记录。可在豆包「设置 → 订阅与额度管理」查看额度。"),
     "qianwen-office": ("千问办公", HOME / ".qwenworkcn" / "logs", "本机调用记录中的 Token 字段为 0，也没有积分记录。企业自有模型的用量可在对应服务商查看。"),
-    "qoder-cn": ("Qoder CN", HOME / ".qoder-cn" / "projects", "只把带明确 Token 数的调用写入 CC。普通聊天的积分在本工具列表中单独显示，可按换算系数预估 Token，不会写入 CC。"),
 }
 
-ADAPTERS = {"marvis": scan_marvis, "qianwen-office": scan_qianwen, "qoder-cn": scan_qoder}
-CREDIT_ADAPTERS = {"qoder-cn": scan_qoder_credits}
+ADAPTERS = {"marvis": scan_marvis, "qianwen-office": scan_qianwen}
 
 # Presets the helper does not offer.
-REMOVED_PRESETS = frozenset({"zcode"})
+REMOVED_PRESETS = frozenset({"zcode", "qoder-cn"})
 
 
 def desktop_sources():
@@ -44,8 +41,7 @@ def credit_usage(source):
     root = Path(source["root"]).expanduser()
     if source.get("preset") == "trae-cn":
         return scan_trae_credits(root, source.get("usage_csv"))
-    scanner = CREDIT_ADAPTERS.get(source.get("preset"))
-    return scanner(root) if scanner else None
+    return None
 
 
 def can_import_usage(source):

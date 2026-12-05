@@ -21,7 +21,7 @@ class QianwenOfficeTests(unittest.TestCase):
             masked = dict.fromkeys(("input_tokens", "output_tokens", "cache_read_input_tokens",
                                     "cache_creation_input_tokens"), 0)
             cases = [dict(event, type="turn.finished"), dict(event, type="model.request.started"),
-                     dict(event, data=dict(masked, provider="qoder")), dict(event, data=dict(data, input_tokens=True)),
+                     dict(event, data=dict(masked, provider="other")), dict(event, data=dict(data, input_tokens=True)),
                      dict(event, ts="2026-11-04T09:00:00.100"), event]
             body = "\n".join(json.dumps(item) for item in cases) + "\n" + json.dumps(event)
             (logs / "part.jsonl").write_text(body, encoding="utf-8")

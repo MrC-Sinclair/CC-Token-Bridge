@@ -41,15 +41,20 @@ class DesktopSourcesTest(unittest.TestCase):
             old["sources"].append(dict(id="zcode", preset="zcode", kind="desktop", name="ZCode",
                                        app_type="ZCode", root=str(Path(directory) / ".zcode"),
                                        script=""))
+            old["sources"].append(dict(id="qoder-cn", preset="qoder-cn", kind="desktop",
+                                       name="Qoder CN", app_type="Qoder CN",
+                                       root=str(Path(directory) / ".qoder-cn"), script=""))
             location.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
             with patch.object(bridge_app, "config_path", return_value=location):
                 config = bridge_app.load_config()
-            self.assertFalse(any(s.get("preset") == "zcode" for s in config["sources"]))
+            for removed in ("zcode", "qoder-cn"):
+                self.assertFalse(any(s.get("preset") == removed for s in config["sources"]))
             self.assertEqual(len(config["sources"]), 1 + len(desktop_sources()))
             self.assertEqual(config["desktop_presets_version"], bridge_app.PRESETS_VERSION)
             self.assertEqual(json.loads(location.read_text(encoding="utf-8")), config)
-            self.assertFalse(any(s.get("preset") == "zcode"
-                                 for s in bridge_app.load_config(location)["sources"]))
+            for removed in ("zcode", "qoder-cn"):
+                self.assertFalse(any(s.get("preset") == removed
+                                     for s in bridge_app.load_config(location)["sources"]))
 
     def test_pending_sources_activate_with_an_explicit_scanner(self):
         for source in desktop_sources():
