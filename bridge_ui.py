@@ -53,6 +53,21 @@ def label(parent, text, *, size=10, color=INK, bold=False, **kwargs):
                     fg=color, bg=parent.cget("background"), anchor="w", **kwargs)
 
 
+def usage_summary(source, usage):
+    """Confirmation shown after a usage CSV is imported."""
+    text = f"{source['name']}：{usage['records']:,} 条记录，合计 {usage['credits']:,.2f} 积分。"
+    if usage.get("first_day"):
+        span = usage["first_day"]
+        if usage.get("last_day") and usage["last_day"] != usage["first_day"]:
+            span += f" 至 {usage['last_day']}"
+        text += f"\n时间范围 {span}"
+        if usage.get("models"):
+            text += f"，涉及 {usage['models']} 个模型"
+        text += "。"
+    text += "\n积分和预估 Token 只在本工具展示，不会写入 CC。"
+    return text
+
+
 def edit_dialog(parent, existing, save, preset=None):
     win = tk.Toplevel(parent)
     win.withdraw()
@@ -497,7 +512,7 @@ class BridgeWindow:
         if not picked:
             return
         try:
-            read_usage_csv(src, picked)
+            usage = read_usage_csv(src, picked)
         except Exception as exc:
             messagebox.showerror("无法导入用量明细", str(exc), parent=self.root)
             return
@@ -512,6 +527,7 @@ class BridgeWindow:
         self.results.pop(src["id"], None)
         self.last_status.pop(src["id"], None)
         self.fill_tree(src["id"])
+        messagebox.showinfo("已导入用量明细", usage_summary(src, usage), parent=self.root)
 
     def start_sync(self, sources):
         sources = [copy.copy(src) for src in sources if src and can_sync(src)]
